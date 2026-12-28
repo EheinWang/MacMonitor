@@ -41,7 +41,13 @@ import MonitorCore
 
     @objc private func statsTerminated(_ event: Notification) {
         if let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-           app.bundleIdentifier == "eu.exelban.Stats" { retryIfCompact() }
+           app.bundleIdentifier == "eu.exelban.Stats" {
+            // Give the menu bar agent time to release the previous item's slot.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.retryIfCompact()
+            }
+        }
     }
 
     @objc private func retryIfCompact() {
@@ -63,11 +69,17 @@ import MonitorCore
         fitTask = Task { [weak self] in
             try? await Task.sleep(for:.milliseconds(950))
             guard !Task.isCancelled, let self, let window = status.button?.window else { return }
-            if let screen = window.screen {
-                if window.frame.minX >= (screen.auxiliaryTopRightArea ?? screen.frame).minX {
-                    if openedForSpace { panel?.orderOut(nil); openedForSpace = false }
-                    return
-                }
+            let fits = window.screen.map {
+                fitsMenuBar(window.frame, screen: $0.frame, left: $0.auxiliaryTopLeftArea,
+                            right: $0.auxiliaryTopRightArea)
+            } ?? false
+            if CommandLine.arguments.contains("--diagnose-placement") {
+                let line = "frame=\(window.frame) visible=\(window.occlusionState.contains(.visible)) fits=\(fits)\n"
+                FileHandle.standardOutput.write(Data(line.utf8))
+            }
+            if fits {
+                if openedForSpace { panel?.orderOut(nil); openedForSpace = false }
+                return
             }
             compact = true
             status.length = 24
